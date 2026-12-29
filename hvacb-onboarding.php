@@ -2,12 +2,12 @@
 /**
  * Plugin Name: HVACB Onboarding
  * Description: Business claim and onboarding experience for HVACB websites.
- * Version: 0.13.1
+ * Version: 0.13.2
  * Author: HVACB
  */
 if (!defined('ABSPATH')) exit;
 
-define( 'HVACB_ONBOARDING_VERSION', '0.13.1' );
+define( 'HVACB_ONBOARDING_VERSION', '0.13.2' );
 
 // Composer carries one runtime dependency: the GitHub update checker. vendor/ is built at
 // release time rather than committed, so a plain checkout of the repository has no vendor
