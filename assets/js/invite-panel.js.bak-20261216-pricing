@@ -1,0 +1,349 @@
+/* HVACB Onboarding: invitation panel behaviour. Opens straight onto the card; claim email, modals, call booking, chat, contact form. */
+(function () {
+ 'use strict';
+ function ready(f){ if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', f); else f(); }
+
+ // [name, iso, dial, timezone]
+ var COUNTRIES = [
+  ['India','IN','91','Asia/Kolkata'],['United States','US','1','America/New_York'],['Canada','CA','1','America/Toronto'],
+  ['United Kingdom','GB','44','Europe/London'],['United Arab Emirates','AE','971','Asia/Dubai'],['Saudi Arabia','SA','966','Asia/Riyadh'],
+  ['Qatar','QA','974','Asia/Qatar'],['Kuwait','KW','965','Asia/Kuwait'],['Oman','OM','968','Asia/Muscat'],['Bahrain','BH','973','Asia/Bahrain'],
+  ['Singapore','SG','65','Asia/Singapore'],['Malaysia','MY','60','Asia/Kuala_Lumpur'],['Australia','AU','61','Australia/Sydney'],
+  ['New Zealand','NZ','64','Pacific/Auckland'],['Nepal','NP','977','Asia/Kathmandu'],['Bangladesh','BD','880','Asia/Dhaka'],
+  ['Sri Lanka','LK','94','Asia/Colombo'],['Pakistan','PK','92','Asia/Karachi'],['Indonesia','ID','62','Asia/Jakarta'],
+  ['Philippines','PH','63','Asia/Manila'],['Thailand','TH','66','Asia/Bangkok'],['Hong Kong','HK','852','Asia/Hong_Kong'],
+  ['Japan','JP','81','Asia/Tokyo'],['South Korea','KR','82','Asia/Seoul'],['Germany','DE','49','Europe/Berlin'],
+  ['France','FR','33','Europe/Paris'],['Italy','IT','39','Europe/Rome'],['Spain','ES','34','Europe/Madrid'],
+  ['Netherlands','NL','31','Europe/Amsterdam'],['Ireland','IE','353','Europe/Dublin'],['South Africa','ZA','27','Africa/Johannesburg'],
+  ['Kenya','KE','254','Africa/Nairobi'],['Nigeria','NG','234','Africa/Lagos'],['Egypt','EG','20','Africa/Cairo'],
+  ['Turkey','TR','90','Europe/Istanbul'],['Brazil','BR','55','America/Sao_Paulo'],['Mexico','MX','52','America/Mexico_City']
+ ];
+ function byIso(iso){ for (var i = 0; i < COUNTRIES.length; i++) if (COUNTRIES[i][1] === iso) return COUNTRIES[i]; return COUNTRIES[0]; }
+ function pad(n){ return (n < 10 ? '0' : '') + n; }
+ function store(k, v){ try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) {} return null; }
+
+ ready(function () {
+  var root = document.getElementById('hvacb-claimbar-expanded');
+  if (!root) return;
+  /* ---------- the invitation opens straight onto the card (no intro screen) ---------- */
+  var stage = root.querySelector('.hvx-stage'), n6 = root.querySelector('[data-hvx-n6]');
+  var freeN = parseInt(root.getAttribute('data-free'), 10) || 6;
+  /* tagline: sits under the countdown (or above the card when there is no countdown) */
+  (function () {
+   if (root.querySelector('.hvx-tag')) return;
+   var p = document.createElement('p'), s = document.createElement('span');
+   p.className = 'hvx-tag'; s.textContent = 'A Powerful Next-Gen System for HVAC Businesses.'; p.appendChild(s);
+   var cd = root.querySelector('.hvx-cd'), col = root.querySelector('.hvx-col'), deck = root.querySelector('.hvx-deck');
+   if (cd) cd.appendChild(p); else if (col && deck) col.insertBefore(p, deck);
+  })();
+  function showCard(){ if (!stage) return; stage.setAttribute('data-s', 'open'); if (n6) n6.textContent = freeN; }
+  function fit(){
+   var w = window.innerWidth, h = window.innerHeight, z = 1, tz = 0;
+   root.style.height = h + 'px';
+   if (w >= 600 && (w < 1000 || (w < 1100 && h > w))) {
+    /* tablet: lay out like the phone view at a fixed logical width, then scale it up to fill the screen */
+    var k = Math.max(w / 760, Math.min(w / 640, h / 660));
+    if (h / k >= 620) tz = k;
+   } else if (w >= 1000 && h >= 500) z = Math.max(1, Math.min(w / 1250, (h - 20) / 664, 1.7));
+   root.classList.toggle('hvx-tab', !!tz);
+   root.style.setProperty('--hvx-z', z.toFixed(3));
+   if (tz) { root.style.setProperty('--hvx-tz', tz.toFixed(4)); root.style.setProperty('--hvx-tw', (w / tz).toFixed(2) + 'px'); root.style.setProperty('--hvx-th', (h / tz).toFixed(2) + 'px'); }
+  }
+  window.addEventListener('resize', fit); window.addEventListener('orientationchange', fit);
+  new MutationObserver(function () { if (!root.hidden) { fit(); showCard(); } }).observe(root, {attributes: true, attributeFilter: ['hidden']});
+  fit(); showCard();
+  var ajaxUrl = root.getAttribute('data-ajax');
+  var HRS; try { HRS = JSON.parse(root.getAttribute('data-hours')); } catch (e) { HRS = {start:10,end:19,days:[1,2,3,4,5,6],step:30,lead:180,span:45}; }
+  function q(sel, ctx){ return (ctx || root).querySelector(sel); }
+  function qa(sel, ctx){ return Array.prototype.slice.call((ctx || root).querySelectorAll(sel)); }
+
+  /* ---------- device defaults ---------- */
+  var deviceTz = 'Asia/Kolkata';
+  try { deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || deviceTz; } catch (e) {}
+  if (deviceTz === 'Asia/Calcutta') deviceTz = 'Asia/Kolkata';
+  function guess(){
+   for (var i = 0; i < COUNTRIES.length; i++) if (COUNTRIES[i][3] === deviceTz) return {iso: COUNTRIES[i][1], tz: deviceTz};
+   if (deviceTz.indexOf('America/') === 0) return {iso: 'US', tz: deviceTz};
+   if (deviceTz.indexOf('Europe/') === 0) return {iso: 'GB', tz: deviceTz};
+   if (deviceTz.indexOf('Australia/') === 0) return {iso: 'AU', tz: deviceTz};
+   return {iso: 'IN', tz: 'Asia/Kolkata'};
+  }
+  var dflt = guess();
+
+  function fillDialSelects(){
+   qa('[data-dial]').forEach(function (s) {
+    s.innerHTML = COUNTRIES.map(function (c) { return '<option value="' + c[1] + '">' + c[1] + ' +' + c[2] + '</option>'; }).join('');
+    s.value = dflt.iso;
+   });
+  }
+  fillDialSelects();
+
+  function post(action, data){
+   var fd = new FormData();
+   Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
+   fd.append('action', action);
+   return fetch(ajaxUrl, {method: 'POST', body: fd, credentials: 'same-origin'}).then(function (r) { return r.json(); });
+  }
+  function formData(form){ var o = {}; new FormData(form).forEach(function (v, k) { o[k] = v; }); return o; }
+  function showErr(form, msg){ var e = q('[data-err]', form); if (!e) return; e.textContent = msg || ''; e.hidden = !msg; }
+  function busy(btn, on, label){ if (!btn) return; btn.disabled = on; var s = q('span', btn); if (s) { if (on) { btn.__l = s.textContent; s.textContent = label || 'Please wait...'; } else if (btn.__l) s.textContent = btn.__l; } }
+
+  /* ---------- modal system ---------- */
+  var lastFocus = null;
+  function openModal(name){
+   var m = q('[data-hvx-modal="' + name + '"]');
+   if (!m) return;
+   qa('.hvx-modal').forEach(function (x) { x.hidden = true; });
+   lastFocus = document.activeElement;
+   m.hidden = false;
+   if (name === 'call') initCall();
+   if (name === 'chat') initChat();
+   var f = q('input:not(.hvx-hp),select,textarea', m);
+   if (name !== 'call' && f && window.innerWidth > 820) setTimeout(function () { try { f.focus(); } catch (e) {} }, 60);
+   if (name === 'chat') { var ci = q('[data-chat-input]', m); if (ci && window.innerWidth > 820) setTimeout(function () { ci.focus(); }, 80); }
+  }
+  function closeModal(m){ if (!m) return; m.hidden = true; if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} } }
+  function openModalEl(){ return q('.hvx-modal:not([hidden]),.hvx-sheet:not([hidden])'); }
+
+  root.addEventListener('click', function (e) {
+   var o = e.target.closest('[data-hvx-open]');
+   if (o) { e.preventDefault(); openModal(o.getAttribute('data-hvx-open')); return; }
+   var c = e.target.closest('[data-hvx-close-modal]');
+   if (c) { e.preventDefault(); closeModal(c.closest('.hvx-modal')); return; }
+   var sc = e.target.closest('[data-hvx-sheet-close]');
+   if (sc) { e.preventDefault(); closeModal(sc.closest('.hvx-sheet')); return; }
+   var cp = e.target.closest('[data-hvx-copy]');
+   if (cp) { e.preventDefault(); copyMail(cp); return; }
+  });
+  /* Escape still closes the open modal when focus has dropped out of the panel (for example after a chat chip disappears). */
+  document.addEventListener('keydown', function (e) {
+   if (e.key !== 'Escape' || root.hidden || root.contains(e.target)) return;
+   var m = openModalEl(); if (m) closeModal(m);
+  });
+  root.addEventListener('keydown', function (e) {
+   var m = openModalEl();
+   if (e.key === 'Escape' && m) { e.stopPropagation(); closeModal(m); return; }
+   if (e.key === 'Tab' && m) {
+    var f = qa('a[href],button:not([disabled]),input:not([disabled]):not(.hvx-hp),select,textarea', m).filter(function (x) { return x.offsetParent !== null; });
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+   }
+  });
+
+  /* ---------- claim: opens the visitor's own email app with a pre-filled message ---------- */
+  var claimBtn = q('[data-hvx-claim]'), sheet = q('[data-hvx-sheet]');
+  function showSheet(){ if (!sheet) return; lastFocus = document.activeElement; sheet.hidden = false; var b = q('.hvx-mx', sheet); if (b && window.innerWidth > 820) setTimeout(function () { try { b.focus(); } catch (e) {} }, 60); }
+  /* The mailto link itself does the work (no preventDefault). The sheet follows so there is a way out if no mail app opens. */
+  if (claimBtn && claimBtn.hasAttribute('data-mailto')) claimBtn.addEventListener('click', function () { setTimeout(showSheet, 450); });
+  function copyMail(btn){
+   var msg = q('[data-hvx-copymsg]'), text = btn.getAttribute('data-hvx-copy') || '';
+   function done(t){ if (msg) msg.textContent = t; }
+   function fallback(){
+    var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0'; root.appendChild(ta); ta.select();
+    var ok = false; try { ok = document.execCommand('copy'); } catch (e) {} root.removeChild(ta);
+    done(ok ? 'Copied. Paste it into a new email to support.' : 'Select the text above and copy it.');
+   }
+   try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done('Copied. Paste it into a new email to support.'); }, fallback); else fallback(); } catch (e) { fallback(); }
+  }
+
+  /* ---------- contact form ---------- */
+  var cform = q('[data-contact-form]');
+  if (cform) cform.addEventListener('submit', function (e) {
+   e.preventDefault(); showErr(cform, '');
+   var d = formData(cform);
+   if (!d.name.trim() || !/^\S+@\S+\.\S+$/.test(d.email) || d.message.trim().length < 5) { showErr(cform, 'Please fill in your name, a valid email and a short message.'); return; }
+   d.dial = byIso(d.dial)[2];
+   var btn = q('button[type=submit]', cform); busy(btn, true, 'Sending...');
+   post('hvacb_invite_contact', d).then(function (r) {
+    busy(btn, false);
+    if (r && r.success) { cform.hidden = true; q('[data-contact-done]').hidden = false; cform.reset(); }
+    else showErr(cform, (r && r.data && r.data.message) || 'Something went wrong. Please try again.');
+   }).catch(function () { busy(btn, false); showErr(cform, 'Network problem. Please try again.'); });
+  });
+
+  /* ---------- book a call ---------- */
+  var call = {ready: false, iso: dflt.iso, tz: dflt.tz, byDay: {}, taken: {}, vy: 0, vm: 0, day: null, inst: null};
+  var callEl = q('[data-call]'), callDone = q('[data-call-done]'), callForm = q('[data-call-form]');
+  var selCountry = q('[data-call-country]');
+  var fmtKey, fmtTime, fmtDate;
+  function setFormatters(){
+   fmtKey = new Intl.DateTimeFormat('en-CA', {timeZone: call.tz, year: 'numeric', month: '2-digit', day: '2-digit'});
+   fmtTime = new Intl.DateTimeFormat(undefined, {timeZone: call.tz, hour: 'numeric', minute: '2-digit'});
+   fmtDate = new Intl.DateTimeFormat(undefined, {timeZone: call.tz, weekday: 'long', day: 'numeric', month: 'long'});
+  }
+  function tzName(){
+   try { var p = new Intl.DateTimeFormat('en', {timeZone: call.tz, timeZoneName: 'short'}).formatToParts(new Date()); for (var i = 0; i < p.length; i++) if (p[i].type === 'timeZoneName') return p[i].value; } catch (e) {}
+   return call.tz;
+  }
+  function buildSlots(){
+   call.byDay = {};
+   var now = Date.now(), minT = now + HRS.lead * 60000, maxT = now + HRS.span * 86400000;
+   var ist = new Date(now + 19800000);
+   for (var d = -1; d <= HRS.span + 1; d++) {
+    var base = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + d);
+    if (HRS.days.indexOf(new Date(base).getUTCDay()) < 0) continue;
+    for (var m = HRS.start * 60; m <= HRS.end * 60 - HRS.step; m += HRS.step) {
+     var inst = base + m * 60000 - 19800000;
+     if (inst < minT || inst > maxT || call.taken[inst]) continue;
+     var k = fmtKey.format(new Date(inst));
+     (call.byDay[k] = call.byDay[k] || []).push(inst);
+    }
+   }
+  }
+  function keys(){ return Object.keys(call.byDay).sort(); }
+  function firstView(){
+   var k = keys()[0];
+   if (k) { call.vy = +k.slice(0, 4); call.vm = +k.slice(5, 7) - 1; }
+   else { var n = new Date(); call.vy = n.getFullYear(); call.vm = n.getMonth(); }
+  }
+  function renderCal(){
+   var title = new Date(Date.UTC(call.vy, call.vm, 1)).toLocaleDateString(undefined, {month: 'long', year: 'numeric', timeZone: 'UTC'});
+   q('[data-cal-title]', callEl).textContent = title;
+   var ks = keys(), fk = ks[0] || '', lk = ks[ks.length - 1] || '';
+   var cur = call.vy + '-' + pad(call.vm + 1);
+   q('[data-cal-prev]', callEl).disabled = !fk || cur <= fk.slice(0, 7);
+   q('[data-cal-next]', callEl).disabled = !lk || cur >= lk.slice(0, 7);
+   var first = new Date(Date.UTC(call.vy, call.vm, 1)).getUTCDay();
+   var days = new Date(Date.UTC(call.vy, call.vm + 1, 0)).getUTCDate();
+   var todayKey = fmtKey.format(new Date());
+   var h = '';
+   for (var i = 0; i < first; i++) h += '<span></span>';
+   for (var d = 1; d <= days; d++) {
+    var key = cur + '-' + pad(d), cls = (key === todayKey ? ' is-today' : '') + (key === call.day ? ' is-sel' : '');
+    h += call.byDay[key] ? '<button type="button" data-day="' + key + '" class="' + cls + '">' + d + '</button>' : '<span class="' + cls + '">' + d + '</span>';
+   }
+   q('[data-cal-grid]', callEl).innerHTML = h;
+  }
+  function renderSlots(){
+   var box = q('[data-call-slots]', callEl), lab = q('[data-call-date]', callEl);
+   q('[data-call-tz]', callEl).textContent = 'Times shown in ' + tzName() + ' (' + call.tz.replace(/_/g, ' ') + ')';
+   if (!call.day || !call.byDay[call.day]) { lab.textContent = 'Select a date'; box.innerHTML = '<p>Pick a highlighted day on the calendar to see available times.</p>'; return; }
+   var s = call.byDay[call.day];
+   lab.textContent = fmtDate.format(new Date(s[0]));
+   box.innerHTML = s.map(function (t) { return '<button type="button" data-inst="' + t + '">' + fmtTime.format(new Date(t)) + '</button>'; }).join('');
+  }
+  function setStep(s){ callEl.setAttribute('data-step', s); }
+  function refresh(){ setFormatters(); buildSlots(); call.day = null; call.inst = null; setStep('pick'); firstView(); renderCal(); renderSlots(); }
+  function initCall(){
+   if (!call.ready) {
+    call.ready = true;
+    selCountry.innerHTML = COUNTRIES.map(function (c) { return '<option value="' + c[1] + '">' + c[0] + '</option>'; }).join('');
+    selCountry.value = call.iso;
+    selCountry.addEventListener('change', function () {
+     call.iso = selCountry.value; var c = byIso(call.iso);
+     call.tz = (call.iso === dflt.iso) ? dflt.tz : c[3];
+     var ds = q('[data-dial]', callForm); if (ds) ds.value = call.iso;
+     refresh();
+    });
+    q('[data-cal-prev]', callEl).addEventListener('click', function () { call.vm--; if (call.vm < 0) { call.vm = 11; call.vy--; } renderCal(); });
+    q('[data-cal-next]', callEl).addEventListener('click', function () { call.vm++; if (call.vm > 11) { call.vm = 0; call.vy++; } renderCal(); });
+    q('[data-cal-grid]', callEl).addEventListener('click', function (e) {
+     var b = e.target.closest('[data-day]'); if (!b) return;
+     call.day = b.getAttribute('data-day'); call.inst = null; renderCal(); renderSlots();
+     if (window.innerWidth <= 820) { var sl = q('.hvx-call__right', callEl); if (sl && sl.scrollIntoView) sl.scrollIntoView({behavior: 'smooth', block: 'start'}); }
+    });
+    q('[data-call-slots]', callEl).addEventListener('click', function (e) {
+     var b = e.target.closest('[data-inst]'); if (!b) return;
+     call.inst = +b.getAttribute('data-inst');
+     q('[data-call-summary]', callEl).textContent = fmtDate.format(new Date(call.inst)) + ', ' + fmtTime.format(new Date(call.inst));
+     showErr(callForm, ''); setStep('details');
+     var n = q('input[name=name]', callForm); if (n && window.innerWidth > 820) n.focus();
+    });
+    q('[data-call-change]', callEl).addEventListener('click', function () { setStep('pick'); });
+    callForm.addEventListener('submit', onBook);
+   }
+   callEl.hidden = false; callDone.hidden = true;
+   refresh();
+   fetch(ajaxUrl + '?action=hvacb_invite_slots', {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (r) {
+    if (r && r.success && r.data && r.data.taken) {
+     call.taken = {}; r.data.taken.forEach(function (t) { call.taken[Date.parse(t)] = 1; });
+     var keep = call.day; buildSlots(); call.day = call.byDay[keep] ? keep : null; if (!call.day) setStep('pick'); renderCal(); renderSlots();
+    }
+   }).catch(function () {});
+  }
+  function onBook(e){
+   e.preventDefault(); showErr(callForm, '');
+   var d = formData(callForm);
+   if (!call.inst) { setStep('pick'); return; }
+   if (!d.name.trim() || String(d.phone).replace(/\D/g, '').length < 6) { showErr(callForm, 'Please enter your name and a valid phone number.'); return; }
+   if (d.email && !/^\S+@\S+\.\S+$/.test(d.email)) { showErr(callForm, 'Please enter a valid email address.'); return; }
+   var c = byIso(d.dial);
+   var start = new Date(call.inst).toISOString().replace(/\.\d{3}Z$/, 'Z');
+   var btn = q('button[type=submit]', callForm); busy(btn, true, 'Booking...');
+   post('hvacb_invite_book', {name: d.name, phone: d.phone, dial: c[2], email: d.email || '', website: d.website || '', country: byIso(call.iso)[0], tz: call.tz, start: start}).then(function (r) {
+    busy(btn, false);
+    if (r && r.success) {
+     callEl.hidden = true; callDone.hidden = false;
+     q('[data-done-when]', callDone).textContent = fmtDate.format(new Date(call.inst)) + ', ' + fmtTime.format(new Date(call.inst)) + ' (' + tzName() + ')';
+     var p = function (t) { return new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); };
+     var ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//HVACB//Invitation//EN', 'BEGIN:VEVENT', 'UID:' + call.inst + '@hvacb', 'DTSTAMP:' + p(Date.now()), 'DTSTART:' + p(call.inst), 'DTEND:' + p(call.inst + HRS.step * 60000), 'SUMMARY:Call with the HVACB team', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+     q('[data-done-ics]', callDone).href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+     callForm.reset(); var ds = q('[data-dial]', callForm); if (ds) ds.value = call.iso;
+    } else {
+     showErr(callForm, (r && r.data && r.data.message) || 'Could not book. Please try again.');
+     if (r && r.data && /slot|time/i.test(r.data.message || '')) { call.taken[call.inst] = 1; refresh(); setStep('pick'); }
+    }
+   }).catch(function () { busy(btn, false); showErr(callForm, 'Network problem. Please try again.'); });
+  }
+
+  /* ---------- chat ---------- */
+  var chat = {ready: false, step: 'name', name: '', phone: '', sid: store('hvxsid') || ''};
+  if (!chat.sid) { chat.sid = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); store('hvxsid', chat.sid); }
+  var log = q('[data-chat-log]'), chips = q('[data-chat-chips]'), cf = q('[data-chat-form]'), ci = q('[data-chat-input]');
+  function esc(s){ return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+  function scrollLog(){ log.scrollTop = log.scrollHeight; }
+  function addMsg(text, who, actions){
+   var d = document.createElement('div'); d.className = 'hvx-msg hvx-msg--' + who; d.innerHTML = esc(text).replace(/\n/g, '<br>');
+   (actions || []).forEach(function (a) { var b = document.createElement('button'); b.type = 'button'; b.className = 'hvx-msg__act'; b.textContent = a[0]; b.setAttribute('data-hvx-open', a[1]); d.appendChild(document.createElement('br')); d.appendChild(b); });
+   log.appendChild(d); scrollLog();
+  }
+  function botSay(text, actions, delay){
+   var t = document.createElement('div'); t.className = 'hvx-msg hvx-msg--bot hvx-typing'; t.innerHTML = '<i></i><i></i><i></i>'; log.appendChild(t); scrollLog();
+   setTimeout(function () { t.remove(); addMsg(text, 'bot', actions); }, delay || 650);
+  }
+  function setChips(list){
+   chips.innerHTML = '';
+   list.forEach(function (l) { var b = document.createElement('button'); b.type = 'button'; b.textContent = l; b.addEventListener('click', function () { userSays(l); }); chips.appendChild(b); });
+  }
+  function answer(t){
+   var s = t.toLowerCase(), free = root.getAttribute('data-free'), after = root.getAttribute('data-after'), regular = root.getAttribute('data-regular'), pct = root.getAttribute('data-pct');
+   if (/call|book|demo|talk|speak/.test(s)) return ['Happy to arrange a call. Pick a time that suits you.', [['Book a Call', 'call']]];
+   if (/price|cost|charge|fee|plan|pay|free|discount|offer|month|\$|₹|rs\b/.test(s)) return ['Your first ' + free + ' months are free, with everything included. After that it is ' + after + ' per month' + (regular && +pct > 0 ? ' (' + pct + '% off the regular ' + regular + ' per month)' : '') + '.'];
+   if (/include|feature|what.*(get|do)|module|tool|inventory|\bai\b/.test(s)) return ['All six are included, and all unlimited: customer records, invoices, bookings, loyalty rewards, campaigns and 5-star reviews.'];
+   if (/start|begin|accept|verify|join|sign|how/.test(s)) return ['Tap “Claim My Business”. Your email app opens with a message already written to us. Press Send and we will reply with your next steps.'];
+   return null;
+  }
+  function userSays(text){
+   text = String(text || '').trim(); if (!text) return;
+   addMsg(text, 'me'); ci.value = '';
+   if (chat.step === 'name') {
+    chat.name = text.slice(0, 60); chat.step = 'phone';
+    botSay('Nice to meet you, ' + chat.name + '. What is your WhatsApp number? We will use it to reply if we cannot answer right here.');
+    ci.setAttribute('inputmode', 'tel'); ci.placeholder = 'WhatsApp number'; return;
+   }
+   if (chat.step === 'phone') {
+    var digits = text.replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 15) { botSay('That number does not look right. Please include your country code, for example +91 98765 43210.'); return; }
+    chat.phone = (text.trim().charAt(0) === '+') ? '+' + digits : (digits.length <= 10 ? '+' + byIso(dflt.iso)[2] + digits : '+' + digits);
+    chat.step = 'chat'; ci.setAttribute('inputmode', 'text'); ci.placeholder = 'Type your message';
+    botSay('Thanks. How can we help? You can pick a question below or type your own.', null, 500);
+    setChips(['What is included?', 'What does it cost?', 'How do I get started?']); return;
+   }
+   chips.innerHTML = '';
+   var a = answer(text);
+   post('hvacb_invite_chat', {sid: chat.sid, name: chat.name, phone: chat.phone, message: text, website: ''}).then(function (r) {
+    if (!(r && r.success)) botSay('Sorry, that message did not go through. Please try the contact form or WhatsApp.', [['Contact Form', 'contact']]);
+   }).catch(function () { botSay('Network problem. Please try again in a moment.'); });
+   if (a) botSay(a[0], a[1]);
+   else botSay('Thanks, I have passed this to the team. They will reply on WhatsApp at ' + chat.phone + '. Anything else?', null, 800);
+   setTimeout(function () { setChips(['What is included?', 'What does it cost?', 'How do I get started?']); }, 900);
+  }
+  function initChat(){
+   if (chat.ready) return; chat.ready = true;
+   botSay('Hi, welcome to HVACB. I am the team’s assistant. What is your name?', null, 400);
+  }
+  if (cf) cf.addEventListener('submit', function (e) { e.preventDefault(); userSays(ci.value); });
+ });
+})();

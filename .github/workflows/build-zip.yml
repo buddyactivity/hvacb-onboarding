@@ -1,0 +1,116 @@
+name: Build release zip
+
+# Produces the installable plugin zip. Two triggers on purpose:
+#   push to main  -> an artifact, so a broken zip is caught on the commit that broke it
+#   push of a tag -> the same zip, attached to that tag's GitHub release
+#
+# The plugin loads vendor/autoload.php at runtime for the GitHub update checker, so vendor/
+# ships. It is built here rather than committed, and --no-dev keeps anything else out.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      # Release tags are bare semver, matching the Version: header in hvacb-onboarding.php.
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build release zip
+    runs-on: ubuntu-latest
+    permissions:
+      # Needed only by the last step, to attach the zip to a tag's release.
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install production dependencies
+        run: composer install --no-dev --prefer-dist --no-progress --optimize-autoloader
+
+      - name: Syntax
+        run: |
+          find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+          echo "All PHP files parsed cleanly."
+
+      - name: Verify the version matches the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          HEADER="$(sed -n 's/^ \* Version: *\([0-9.]*\).*/\1/p' hvacb-onboarding.php | head -1)"
+          CONST="$(sed -n "s/^define( 'HVACB_ONBOARDING_VERSION', '\([0-9.]*\)' );.*/\1/p" hvacb-onboarding.php | head -1)"
+          echo "tag=$TAG header=$HEADER const=$CONST"
+          if [ "$TAG" != "$HEADER" ] || [ "$TAG" != "$CONST" ]; then
+            echo "::error::Tag $TAG does not match hvacb-onboarding.php (header $HEADER, version constant $CONST)." >&2
+            exit 1
+          fi
+
+      # WordPress installs a plugin from a zip containing one top-level directory, so the files
+      # are staged under hvacb-onboarding/ rather than zipped from the repository root. The
+      # editing backups kept in the repository (*.bak-*, *-bak-*.txt) are development history
+      # and are not shipped to a site.
+      - name: Create release zip
+        run: |
+          mkdir -p build/hvacb-onboarding releases
+          rsync -a --exclude-from=- ./ build/hvacb-onboarding/ <<'EOF'
+          .git/
+          .github/
+          build/
+          releases/
+          .gitignore
+          composer.json
+          composer.lock
+          *.bak*
+          *-bak-*
+          *.txt
+          EOF
+          ( cd build && zip -rq ../releases/hvacb-onboarding.zip hvacb-onboarding )
+          unzip -l releases/hvacb-onboarding.zip | tail -3
+
+      - name: Verify zip contents
+        run: |
+          for f in hvacb-onboarding/hvacb-onboarding.php \
+                   hvacb-onboarding/includes/invite-panel.php \
+                   hvacb-onboarding/vendor/autoload.php \
+                   hvacb-onboarding/vendor/wpboilerplate/wpb-updater-checker-github/index.php; do
+            unzip -l releases/hvacb-onboarding.zip | grep -q " $f$" || { echo "::error::$f missing from the zip" >&2; exit 1; }
+          done
+          if unzip -l releases/hvacb-onboarding.zip | grep -qE '\.(bak[^ ]*|txt)$'; then
+            echo "::error::Editing backups are present in the zip." >&2
+            unzip -l releases/hvacb-onboarding.zip | grep -E '\.(bak[^ ]*|txt)$' >&2
+            exit 1
+          fi
+          echo "Zip contents verified."
+
+      # GitHub zips an artifact's contents when it is downloaded, so uploading the zip itself
+      # hands back a zip containing a zip, which WordPress rejects with "No valid plugins were
+      # found". Uploading the staged directory makes the download its own installable zip.
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hvacb-onboarding
+          path: build
+
+      # A release has to exist before an asset can be attached to it, and pushing the tag starts
+      # this build immediately, so a release published by hand moments later loses the race.
+      # Wait for one, then publish from the tag's own annotation rather than failing.
+      - name: Attach the zip to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          for _ in $(seq 1 12); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            echo "Waiting for the $TAG release to be published..."
+            sleep 10
+          done
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "No $TAG release found; creating one from the tag annotation."
+            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            gh release create "$TAG" --title "HVACB Onboarding $TAG" \
+              --notes "$(git tag -l --format='%(contents)' "$TAG")"
+          fi
+          gh release upload "$TAG" releases/hvacb-onboarding.zip --clobber

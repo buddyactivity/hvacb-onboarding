@@ -1,0 +1,128 @@
+/* HVACB Onboarding invitation panel.
+ * Consolto owns chat, scheduling and contact-form interactions.
+ * This script only handles invitation presentation and the primary claim email.
+ */
+(function () {
+  'use strict';
+
+  function ready(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
+    else fn();
+  }
+
+  ready(function () {
+    var root = document.getElementById('hvacb-claimbar-expanded');
+    if (!root) return;
+
+    var stage = root.querySelector('.hvx-stage');
+    var n6 = root.querySelector('[data-hvx-n6]');
+    var freeN = parseInt(root.getAttribute('data-free'), 10) || 1;
+
+    if (n6) n6.textContent = freeN;
+    if (stage) stage.setAttribute('data-s', 'open');
+
+    // Keep the existing responsive invitation layout behavior.
+    function fit() {
+      var w = window.innerWidth;
+      var h = window.innerHeight;
+      var z = 1;
+      var tz = 0;
+
+      root.style.height = h + 'px';
+
+      if (w >= 600 && (w < 1000 || (w < 1100 && h > w))) {
+        var k = Math.max(w / 760, Math.min(w / 640, h / 660));
+        if (h / k >= 620) tz = k;
+      } else if (w >= 1000 && h >= 500) {
+        z = Math.max(1, Math.min(w / 1250, (h - 20) / 664, 1.7));
+      }
+
+      root.classList.toggle('hvx-tab', !!tz);
+      root.style.setProperty('--hvx-z', z.toFixed(3));
+
+      if (tz) {
+        root.style.setProperty('--hvx-tz', tz.toFixed(4));
+        root.style.setProperty('--hvx-tw', (w / tz).toFixed(2) + 'px');
+        root.style.setProperty('--hvx-th', (h / tz).toFixed(2) + 'px');
+      }
+    }
+
+    window.addEventListener('resize', fit);
+    window.addEventListener('orientationchange', fit);
+    fit();
+
+    // Primary claim CTA: open the visitor's own email app, then offer
+    // fallback options if the browser did not open a mail client.
+    var claimBtn = root.querySelector('[data-hvx-claim]');
+    var sheet = root.querySelector('[data-hvx-sheet]');
+
+    function showSheet() {
+      if (!sheet) return;
+      sheet.hidden = false;
+      var close = sheet.querySelector('[data-hvx-sheet-close]');
+      if (close && window.innerWidth > 820) {
+        setTimeout(function () {
+          try { close.focus(); } catch (e) {}
+        }, 60);
+      }
+    }
+
+    function copyMail(btn) {
+      var msg = sheet ? sheet.querySelector('[data-hvx-copymsg]') : null;
+      var value = btn.getAttribute('data-hvx-copy') || '';
+
+      function done(text) {
+        if (msg) msg.textContent = text;
+      }
+
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = value;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+        root.appendChild(ta);
+        ta.select();
+
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) {}
+
+        root.removeChild(ta);
+        done(ok ? 'Copied. Paste it into a new email to support.' : 'Select the text above and copy it.');
+      }
+
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(value).then(
+            function () { done('Copied. Paste it into a new email to support.'); },
+            fallback
+          );
+        } else {
+          fallback();
+        }
+      } catch (e) {
+        fallback();
+      }
+    }
+
+    if (claimBtn && claimBtn.hasAttribute('data-mailto')) {
+      claimBtn.addEventListener('click', function () {
+        setTimeout(showSheet, 450);
+      });
+    }
+
+    root.addEventListener('click', function (event) {
+      var closeSheet = event.target.closest('[data-hvx-sheet-close]');
+      if (closeSheet && sheet) {
+        event.preventDefault();
+        sheet.hidden = true;
+        return;
+      }
+
+      var copy = event.target.closest('[data-hvx-copy]');
+      if (copy) {
+        event.preventDefault();
+        copyMail(copy);
+      }
+    });
+  });
+})();
