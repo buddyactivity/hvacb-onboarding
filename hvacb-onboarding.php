@@ -2,12 +2,12 @@
 /**
  * Plugin Name: HVACB Onboarding
  * Description: Business claim and onboarding experience for HVACB websites.
- * Version: 0.13.2
+ * Version: 0.13.3
  * Author: HVACB
  */
 if (!defined('ABSPATH')) exit;
 
-define( 'HVACB_ONBOARDING_VERSION', '0.13.2' );
+define( 'HVACB_ONBOARDING_VERSION', '0.13.3' );
 
 // Composer carries one runtime dependency: the GitHub update checker. vendor/ is built at
 // release time rather than committed, so a plain checkout of the repository has no vendor
@@ -52,6 +52,19 @@ if ( class_exists( 'WPBoilerplate_Updater_Checker_Github' ) ) {
 			'release-assets' => true,
 		)
 	);
+
+	// Only a published GitHub release may offer an update.
+	//
+	// With release_branch 'main', plugin-update-checker tries the latest release, then the
+	// highest-numbered tag, then the branch itself -- and the last simply reads the Version:
+	// header off main. A tag pushed without a release, or a plain commit, would otherwise be
+	// offered as an update, from the source archive, which carries no vendor/. Restricting the
+	// list to the release strategy means no release, no update.
+	add_filter( 'puc_vcs_update_detection_strategies-hvacb-onboarding', static function ( $strategies ) {
+		// 'latest_release' is Api::STRATEGY_LATEST_RELEASE, spelled out because the class name
+		// carries the library's version (v6p0) and this must not follow it.
+		return array_intersect_key( (array) $strategies, array( 'latest_release' => true ) );
+	} );
 
 	// Refuse any update that is not a GitHub release asset. plugin-update-checker is told to
 	// PREFER release assets, not require them, and with that preference it falls back silently
